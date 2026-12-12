@@ -9,7 +9,10 @@
     form { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
     input { padding: .6rem; border: 1px solid #ccc; border-radius: 8px; font-size: 1rem; }
     #texte { flex: 1 1 300px; }
+    #auth-form { margin-bottom: .5rem; }
+    #auth-status { color: #888; font-size: .85rem; }
     button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: #3b5bdb; color: #fff; font-size: 1rem; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
     .idee { background: #fff; border-radius: 10px; padding: .8rem 1rem; margin: .5rem 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; box-shadow: 0 1px 3px #0002; }
     .auteur { color: #888; font-size: .85rem; margin-top: .2rem; }
     .vote { background: #edf2ff; color: #3b5bdb; white-space: nowrap; }
@@ -19,6 +22,15 @@
 <body>
   <h1>💡 Mur des idées</h1>
   <p>Proposez une idée et votez pour les meilleures. Tout s'affiche en direct chez tout le monde.</p>
+
+  <form id="auth-form">
+    <input id="email" type="email" placeholder="Adresse e-mail" autocomplete="email" required>
+    <input id="password" type="password" placeholder="Mot de passe" autocomplete="current-password" minlength="6" required>
+    <button id="login" type="submit">Se connecter</button>
+    <button id="signup" type="button">Créer un compte</button>
+    <button id="logout" type="button" hidden>Se déconnecter</button>
+  </form>
+  <p id="auth-status" aria-live="polite"></p>
 
   <form id="form">
     <input id="texte" placeholder="Votre idée…" minlength="3" maxlength="200" required>
@@ -39,6 +51,56 @@
     const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
     const liste = document.getElementById('liste')
     const statut = document.getElementById('statut')
+    const authStatus = document.getElementById('auth-status')
+    const authForm = document.getElementById('auth-form')
+    const emailInput = document.getElementById('email')
+    const passwordInput = document.getElementById('password')
+    const loginButton = document.getElementById('login')
+    const signupButton = document.getElementById('signup')
+    const logoutButton = document.getElementById('logout')
+
+    function afficherCompte(session) {
+      const connecte = Boolean(session?.user)
+      emailInput.hidden = connecte
+      passwordInput.hidden = connecte
+      loginButton.hidden = connecte
+      signupButton.hidden = connecte
+      logoutButton.hidden = !connecte
+      authStatus.textContent = connecte ? `Connecté : ${session.user.email}` : ''
+    }
+
+    supabase.auth.onAuthStateChange((_event, session) => afficherCompte(session))
+
+    authForm.onsubmit = async (e) => {
+      e.preventDefault()
+      loginButton.disabled = true
+      const { error } = await supabase.auth.signInWithPassword({
+        email: emailInput.value.trim(),
+        password: passwordInput.value
+      })
+      loginButton.disabled = false
+      authStatus.textContent = error ? `Erreur de connexion : ${error.message}` : 'Connexion réussie.'
+    }
+
+    signupButton.onclick = async () => {
+      if (!authForm.reportValidity()) return
+      signupButton.disabled = true
+      const { data, error } = await supabase.auth.signUp({
+        email: emailInput.value.trim(),
+        password: passwordInput.value
+      })
+      signupButton.disabled = false
+      authStatus.textContent = error
+        ? `Erreur lors de la création du compte : ${error.message}`
+        : data.session
+          ? 'Compte créé et connecté.'
+          : 'Compte créé. Vérifiez votre e-mail pour confirmer votre inscription.'
+    }
+
+    logoutButton.onclick = async () => {
+      const { error } = await supabase.auth.signOut()
+      authStatus.textContent = error ? `Erreur de déconnexion : ${error.message}` : 'Vous êtes déconnecté.'
+    }
 
     // Lire les idées (les plus votées en premier)
     async function charger() {
@@ -60,7 +122,16 @@
         div.querySelector('.auteur').textContent = idee.auteur
         const bouton = div.querySelector('.vote')
         bouton.textContent = '👍 ' + idee.votes
-        bouton.onclick = () => supabase.rpc('voter', { idee_id: idee.id })
+        bouton.onclick = async () => {
+          bouton.disabled = true
+          const { error } = await supabase.rpc('voter', { idee_id: idee.id })
+          if (error) {
+            statut.textContent = 'Erreur lors du vote : ' + error.message
+            bouton.disabled = false
+            return
+          }
+          await charger()
+        }
         liste.appendChild(div)
       }
     }
